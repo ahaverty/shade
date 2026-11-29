@@ -28,6 +28,11 @@ from pathlib import Path
 HOME = Path.home() / ".shade"
 DB = HOME / "shade.db"
 TOKEN_FILE = HOME / "app-token"
+# Watched chats: the phone keeps the message text of these notifications only, e.g.
+# [{"pkg": "com.whatsapp", "chat": "Pure Pharmacy"}] (the chat's name as it shows on the phone).
+WATCH_FILE = HOME / "watch.json"
+# Bearer token for local readers of watched chats (GET /api/chat), e.g. Friday's pharmacy tracker.
+READER_TOKEN_FILE = HOME / "reader-token"
 
 # Never suggest quieting these, and the phone refuses rules for them too (glucose alarms, pump, calls, alarms).
 SAFETY_PREFIXES = ("com.camdiab.", "com.dexcom.", "studio.alans.fxwatcher", "com.ypsomed.",
@@ -52,6 +57,10 @@ CREATE TABLE IF NOT EXISTS suggestions (
   project TEXT,                 -- own_system: the C:\\projects folder it lives in, if any
   status TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | held | done | failed
   decided_at INTEGER, result TEXT);
+CREATE TABLE IF NOT EXISTS chat (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, pkg TEXT NOT NULL, chat TEXT NOT NULL, sender TEXT,
+  text TEXT NOT NULL, at INTEGER NOT NULL, saved_at INTEGER NOT NULL,
+  UNIQUE (pkg, chat, at, text));
 CREATE TABLE IF NOT EXISTS devices (
   device TEXT PRIMARY KEY, rules TEXT, app_version TEXT, seen_at INTEGER);
 """
@@ -93,6 +102,41 @@ def save_events(device: str, events: list[dict], rules: list | None, version: st
                      seen_at=excluded.seen_at""",
                   (device, json.dumps(rules or []), s(version, 20), int(time.time() * 1000)))
     return n
+
+
+def watch() -> list[dict]:
+    try:
+        w = json.loads(WATCH_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [{"pkg": str(x["pkg"]), "chat": str(x["chat"])} for x in w if isinstance(x, dict) and x.get("pkg") and x.get("chat")]
+
+
+def save_chat(messages: list[dict]) -> int:
+    """Messages from watched chats (only those: anything else the phone sends is dropped)."""
+    allowed = {(w["pkg"], w["chat"]) for w in watch()}
+    n = 0
+    with db() as c:
+        for m in messages:
+            try:
+                key, text, at = (str(m["pkg"]), str(m["chat"])), str(m["text"]).strip(), int(m["at"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if key not in allowed or not text:
+                continue
+            cur = c.execute("INSERT OR IGNORE INTO chat (pkg, chat, sender, text, at, saved_at) VALUES (?,?,?,?,?,?)",
+                            (*key, s(m.get("sender"), 80), text[:2000], at, int(time.time() * 1000)))
+            n += cur.rowcount
+    return n
+
+
+def chat_since(pkg: str, chat: str, after: int = 0) -> list[dict]:
+    """A watched chat's messages after id `after`, oldest first; `at` is local time (ISO, minutes)."""
+    with db() as c:
+        rows = c.execute("SELECT id, sender, text, at FROM chat WHERE pkg = ? AND chat = ? AND id > ? ORDER BY id",
+                         (pkg, chat, after)).fetchall()
+    return [{"id": r["id"], "sender": r["sender"], "text": r["text"],
+             "at": time.strftime("%Y-%m-%dT%H:%M", time.localtime(r["at"] / 1000))} for r in rows]
 
 
 def s(v, n: int) -> str | None:

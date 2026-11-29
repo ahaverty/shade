@@ -38,12 +38,17 @@ object Sync {
                 val db = Db.get(c)
                 do {
                     val rows = db.dirty()
+                    val chat = db.unsentChat()
                     val decisions = prefs.decisions()
                     val body = JSONObject().put("device", Build.MODEL).put("version", BuildConfig.VERSION_NAME)
                         .put("rules", Rules.json(c)).put("events", JSONArray(rows.map { it.second }))
-                        .put("decisions", decisions)
+                        .put("chat", JSONArray(chat.map { it.second })).put("decisions", decisions)
                     answer = post(prefs, "/api/sync", body)
                     db.sent(rows.map { it.first })
+                    db.chatSent(chat.map { it.first })
+                    answer.optJSONArray("watch")?.let { a ->
+                        prefs.watch = List(a.length()) { a.getJSONObject(it).let { o -> o.optString("pkg") to o.optString("chat") } }
+                    }
                     val ids = answer.optJSONArray("decided")?.let { a -> List(a.length()) { a.getLong(it) }.toSet() } ?: emptySet()
                     prefs.decisionsSent(ids)
                     decided = decided + ids

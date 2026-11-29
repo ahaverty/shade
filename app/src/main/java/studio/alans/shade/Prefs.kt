@@ -58,6 +58,19 @@ class Prefs(c: Context) {
         p.edit().putString("decisions", keep.toString()).apply()
     }
 
+    /** Watched chats from the server: only these notifications' message text is kept (pkg to chat name). */
+    var watch: List<Pair<String, String>>
+        get() = JSONArray(p.getString("watch", "[]")).let { a ->
+            List(a.length()) { a.getJSONObject(it).let { o -> o.optString("pkg") to o.optString("chat") } }
+        }
+        set(v) = p.edit().putString("watch", JSONArray(v.map { JSONObject().put("pkg", it.first).put("chat", it.second) }).toString()).apply()
+
+    /** The watched chat this notification belongs to, if any. WhatsApp adds " (2 messages)" to the title. */
+    fun watched(pkg: String, title: String?): String? {
+        val name = title?.replace(Regex("""\s*\(\d+ (new )?messages?\)$"""), "")?.trim() ?: return null
+        return watch.firstOrNull { it.first == pkg && it.second == name }?.second
+    }
+
     fun notified(id: Long): Boolean = p.getStringSet("notified", emptySet())!!.contains(id.toString())
     fun markNotified(id: Long) {
         p.edit().putStringSet("notified", p.getStringSet("notified", emptySet())!! + id.toString()).apply()

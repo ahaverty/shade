@@ -23,6 +23,13 @@ shade, and once a week has Claude suggest changes. Nothing changes without an Ap
 
    Ongoing, foreground-service and group-summary notifications are skipped; a repost of one still
    showing counts as an update.
+
+   **Watched chats** (0.4.0): the server's `~/.shade/watch.json` (`[{"pkg": "com.whatsapp", "chat":
+   "<name as shown on the phone>"}]`, sent back on every sync) names chats whose messages the app keeps
+   (sender, text, time; the other side's only, from the notification's MessagingStyle) and uploads at
+   once. The server drops anything not on the list. Local systems read them with
+   `GET /api/chat?pkg=&chat=&after=<id>` and the bearer token in `~/.shade/reader-token` (LAN only).
+   Used by Friday's pharmacy tracker to see when a WhatsApp order is ready.
 2. **Sync**: every 30 min (and on open) the app posts changed events and Alan's decisions to the server
    on the LAN, `http://192.168.0.100:8795/api/sync`, bearer token `~/.shade/app-token`. Away from home
    without WireGuard it just retries later; events queue on the phone.

@@ -17,7 +17,7 @@ data class AppStat(val pkg: String, val app: String, val channel: String?, val c
  * Local log of every notification. `dirty` counts changes since the last upload, so a change that
  * lands while a sync is in flight is not marked as sent.
  */
-class Db private constructor(c: Context) : SQLiteOpenHelper(c, "shade.db", null, 1) {
+class Db private constructor(c: Context) : SQLiteOpenHelper(c, "shade.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE events (eid INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, pkg TEXT NOT NULL,
@@ -26,9 +26,42 @@ class Db private constructor(c: Context) : SQLiteOpenHelper(c, "shade.db", null,
             dirty INTEGER NOT NULL DEFAULT 1)""")
         db.execSQL("CREATE INDEX events_open ON events(key) WHERE removed_at IS NULL")
         db.execSQL("CREATE INDEX events_posted ON events(posted_at)")
+        createChat(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createChat(db)
+    }
+
+    /** Messages from watched chats (the server's watch list), kept until uploaded. */
+    private fun createChat(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS chat (cid INTEGER PRIMARY KEY AUTOINCREMENT, pkg TEXT NOT NULL,
+            chat TEXT NOT NULL, sender TEXT, text TEXT NOT NULL, at INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (pkg, chat, at, text))""")
+    }
+
+    /** Returns how many were new. */
+    @Synchronized
+    fun addChat(pkg: String, chat: String, msgs: List<Triple<String?, String, Long>>): Int = msgs.count { (sender, text, at) ->
+        writableDatabase.insertWithOnConflict("chat", null, ContentValues().apply {
+            put("pkg", pkg); put("chat", chat); put("sender", sender); put("text", text.take(2000)); put("at", at)
+        }, SQLiteDatabase.CONFLICT_IGNORE) != -1L
+    }
+
+    fun unsentChat(): List<Pair<Long, JSONObject>> = readableDatabase.rawQuery(
+        "SELECT cid, pkg, chat, sender, text, at FROM chat WHERE sent = 0 ORDER BY cid LIMIT 200", null
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(c.getLong(0) to JSONObject().put("pkg", c.getString(1)).put("chat", c.getString(2))
+                .put("sender", if (c.isNull(3)) JSONObject.NULL else c.getString(3)).put("text", c.getString(4)).put("at", c.getLong(5)))
+        }
+    }
+
+    @Synchronized
+    fun chatSent(ids: List<Long>) {
+        ids.forEach { writableDatabase.execSQL("UPDATE chat SET sent = 1 WHERE cid = ?", arrayOf(it)) }
+        writableDatabase.execSQL("DELETE FROM chat WHERE sent = 1 AND at < ?", arrayOf(System.currentTimeMillis() - 30L * 86_400_000))
+    }
 
     private fun openEid(key: String): Long? = readableDatabase.rawQuery(
         "SELECT eid FROM events WHERE key = ? AND removed_at IS NULL ORDER BY eid DESC LIMIT 1", arrayOf(key)

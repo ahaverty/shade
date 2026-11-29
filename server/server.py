@@ -4,9 +4,11 @@ Listens on the LAN (192.168.0.100:8795); the phone syncs when it is home or on W
 service 'shade' (C:\\projects\\always-on\\services.json). stdlib only.
 
   POST /api/sync     {device, version, rules, events: [...], decisions: [{id, decision}]}
-                     -> {saved, suggestions: [pending...], done: [ids the phone can forget]}
+                     (+ chat: [{pkg, chat, sender, text, at}] from watched chats only)
+                     -> {saved, suggestions: [pending...], done: [ids the phone can forget], watch: [...]}
   POST /api/review   start a review now (same as the weekly scheduler job)
   GET  /api/stats    ?days=14
+  GET  /api/chat     ?pkg=&chat=&after=  a watched chat's messages (reader token, ~/.shade/reader-token)
   GET  /             LAN page: stats and suggestions
 
 The app sends a bearer token (~/.shade/app-token). The page is LAN/WireGuard only.
@@ -58,6 +60,14 @@ def token() -> str | None:
         return store.TOKEN_FILE.read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
+
+
+def reader_ok(given: str) -> bool:
+    try:
+        tok = store.READER_TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return bool(tok and given) and hmac.compare_digest(tok, given)
 
 
 def launch_session(sg: dict) -> str:
@@ -155,6 +165,19 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, b"ok", "text/plain")
         if not lan(self.client_address[0]):
             return self.send(403, b"forbidden", "text/plain")
+        if u.path == "/api/chat":
+            if not reader_ok(self.headers.get("Authorization", "").removeprefix("Bearer ").strip()):
+                log(f"refused {self.client_address[0]} GET /api/chat")
+                return self.send(403, b"forbidden", "text/plain")
+            q = parse_qs(u.query)
+            pkg, chat = (q.get("pkg") or [""])[0], (q.get("chat") or [""])[0]
+            if {"pkg": pkg, "chat": chat} not in store.watch():
+                return self.send_json({"error": "not a watched chat"}, 404)
+            try:
+                after = int((q.get("after") or ["0"])[0])
+            except ValueError:
+                after = 0
+            return self.send_json({"messages": store.chat_since(pkg, chat, after)})
         if u.path == "/api/stats":
             days = int((parse_qs(u.query).get("days") or ["14"])[0])
             return self.send_json({"stats": store.stats(max(1, min(days, 90)))})
@@ -176,6 +199,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/sync":
                 device = str(body.get("device") or "phone")[:40]
                 saved = store.save_events(device, body.get("events") or [], body.get("rules"), body.get("version"))
+                chat = store.save_chat(body.get("chat") or [])
                 done = []
                 for d in body.get("decisions") or []:
                     try:
@@ -184,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     decide(sid, str(d.get("decision")))
                     done.append(sid)
-                return self.send_json({"saved": saved, "decided": done,
+                return self.send_json({"saved": saved, "chat_saved": chat, "watch": store.watch(), "decided": done,
                                        "suggestions": store.suggestions(("pending",)),
                                        "review": review_state["state"]})
             if u.path == "/api/review":

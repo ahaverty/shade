@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,6 +78,10 @@ class ShadeListener : NotificationListenerService() {
             val db = Db.get(this)
             val now = System.currentTimeMillis()
             db.posted(sbn.key, seen, sbn.postTime.takeIf { it > 0 } ?: now)
+            Prefs(this).watched(sbn.packageName, title)?.let { chat ->
+                // A watched chat (e.g. the pharmacy on WhatsApp): keep its messages and send them on now.
+                if (db.addChat(sbn.packageName, chat, messages(sbn, title)) > 0) scope?.launch { Sync.run(this@ShadeListener, force = true) }
+            }
 
             val cal = Calendar.getInstance()
             val rule = Rules.all(this).firstOrNull { it.matches(sbn.packageName, seen.channelId, title, cal) } ?: return
@@ -94,6 +99,18 @@ class ShadeListener : NotificationListenerService() {
         } catch (e: Exception) {
             Log.w("Shade", "removed", e)
         }
+    }
+
+    /** (sender, text, time) of the other side's messages; the user's own replies have no sender person. */
+    private fun messages(sbn: StatusBarNotification, title: String?): List<Triple<String?, String, Long>> {
+        val style = runCatching { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(sbn.notification) }.getOrNull()
+        if (style != null) {
+            return style.messages.filter { it.person != null && !it.text.isNullOrBlank() }
+                .map { Triple(it.person?.name?.toString(), it.text.toString(), it.timestamp) }
+        }
+        val ex = sbn.notification.extras
+        val text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString()
+        return if (text.isNullOrBlank()) emptyList() else listOf(Triple(title, text, sbn.postTime))
     }
 
     companion object {
