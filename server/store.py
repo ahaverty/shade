@@ -139,6 +139,24 @@ def chat_since(pkg: str, chat: str, after: int = 0) -> list[dict]:
              "at": time.strftime("%Y-%m-%dT%H:%M", time.localtime(r["at"] / 1000))} for r in rows]
 
 
+MEDIA_PKGS = ("com.spotify.music", "au.com.shiftyjelly.pocketcasts", "app.revanced.android.youtube",
+              "com.google.android.youtube", "com.google.android.apps.youtube.music", "com.audible.application")
+
+
+def media(days: int = 21) -> list[dict]:
+    """What he listened to on the phone: media-player notifications (category transport) from the music and
+    podcast apps, oldest first. Title only (track or show name). Read by Friday's walk companion (8 Dec 2026)."""
+    since = int((time.time() - days * 86400) * 1000)
+    marks = ",".join("?" * len(MEDIA_PKGS))
+    with db() as c:
+        rows = c.execute(f"SELECT pkg, app, title, posted_at, removed_at FROM events WHERE posted_at >= ? "
+                         f"AND category = 'transport' AND pkg IN ({marks}) ORDER BY posted_at",
+                         (since, *MEDIA_PKGS)).fetchall()
+    fmt = lambda ms: time.strftime("%Y-%m-%dT%H:%M", time.localtime(ms / 1000)) if ms else None  # noqa: E731
+    return [{"app": r["app"], "pkg": r["pkg"], "title": r["title"], "from": fmt(r["posted_at"]),
+             "to": fmt(r["removed_at"])} for r in rows]
+
+
 def s(v, n: int) -> str | None:
     return None if v is None else str(v)[:n]
 

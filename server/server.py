@@ -9,6 +9,7 @@ service 'shade' (C:\\projects\\always-on\\services.json). stdlib only.
   POST /api/review   start a review now (same as the weekly scheduler job)
   GET  /api/stats    ?days=14
   GET  /api/chat     ?pkg=&chat=&after=  a watched chat's messages (reader token, ~/.shade/reader-token)
+  GET  /api/media    ?days=21  music/podcast player notifications, titles only (reader token)
   GET  /             LAN page: stats and suggestions
 
 The app sends a bearer token (~/.shade/app-token). The page is LAN/WireGuard only.
@@ -178,6 +179,15 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 after = 0
             return self.send_json({"messages": store.chat_since(pkg, chat, after)})
+        if u.path == "/api/media":
+            if not reader_ok(self.headers.get("Authorization", "").removeprefix("Bearer ").strip()):
+                log(f"refused {self.client_address[0]} GET /api/media")
+                return self.send(403, b"forbidden", "text/plain")
+            try:
+                days = int((parse_qs(u.query).get("days") or ["21"])[0])
+            except ValueError:
+                days = 21
+            return self.send_json({"media": store.media(max(1, min(days, 90)))})
         if u.path == "/api/stats":
             days = int((parse_qs(u.query).get("days") or ["14"])[0])
             return self.send_json({"stats": store.stats(max(1, min(days, 90)))})
