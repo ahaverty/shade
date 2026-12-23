@@ -1,7 +1,7 @@
 """Shade server: the phone app syncs notification events here, and picks up Claude's suggestions.
 
-Listens on the LAN (192.168.0.100:8795); the phone syncs when it is home or on WireGuard. Always-on
-service 'shade' (C:\\projects\\always-on\\services.json). stdlib only.
+Runs on Phoenix since 23 Dec 2026 (always-on repo, phoenix/services.json, service 'shade'). The phone still syncs
+to 192.168.0.100:8795, which the old PC passes on, when it is home or on WireGuard. stdlib only.
 
   POST /api/sync     {device, version, rules, events: [...], decisions: [{id, decision}]}
                      (+ chat: [{pkg, chat, sender, text, at}] from watched chats only)
@@ -23,6 +23,7 @@ from __future__ import annotations
 import hmac
 import html
 import json
+import socket
 import sys
 import threading
 import time
@@ -37,9 +38,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review  # noqa: E402
 import store  # noqa: E402
 
-LISTEN = ("192.168.0.100", 8795)
+ON_PHOENIX = socket.gethostname().lower() == "phoenix"
+LISTEN = ("192.168.0.150" if ON_PHOENIX else "192.168.0.100", 8795)
 LAUNCHER = "http://127.0.0.1:8932/claude/api/launch"
 LAUNCHER_KEY = Path(r"C:\projects\claude-launcher\key.txt")
+LINK_DIR = r"C:\projects\always-on-phoenix"  # pc_link.py: the launcher is still on the old PC
 LOGFILE = store.HOME / "server.log"
 review_state = {"state": "idle", "at": None, "result": None}
 review_lock = threading.Lock()
@@ -82,10 +85,19 @@ def launch_session(sg: dict) -> str:
         "Make exactly this change at the source (Home Assistant automation/script, or the project's code), "
         "following the usual rules (worktree for repos, deploy as the project normally does). Don't widen it. "
         "If it turns out to be wrong or risky, don't do it, say why. When finished, record the outcome with: "
-        f"python C:\\projects\\shade\\server\\server.py --result {sg['id']} done|failed \"one line\"")
-    body = json.dumps({"prompt": prompt, "project": sg.get("project") or None,
-                       "title": f"Shade: {sg['title']}"[:80], "via": "shade"}).encode()
-    req = urllib.request.Request(LAUNCHER, body, {"Content-Type": "application/json",
+        f"ssh phoenix python C:/projects/shade/server/server.py --result {sg['id']} done|failed \"one line\"")
+    body = {"prompt": prompt, "project": sg.get("project") or None, "title": f"Shade: {sg['title']}"[:80], "via": "shade"}
+    if ON_PHOENIX:
+        if LINK_DIR not in sys.path:
+            sys.path.append(LINK_DIR)
+        import pc_link
+        j = pc_link.call("/launcher", {"path": "/launch", "body": body}, 30)
+        if j.get("error"):
+            if sg.get("project"):  # unknown project name: run it from C:\projects instead
+                return launch_session({**sg, "project": None})
+            raise RuntimeError(f"launcher said {j['error']}")
+        return f"Claude Code session started: {j.get('title') or j.get('name') or 'Shade'}"
+    req = urllib.request.Request(LAUNCHER, json.dumps(body).encode(), {"Content-Type": "application/json",
                                                   "X-Claude-Key": LAUNCHER_KEY.read_text(encoding="utf-8").strip()})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:

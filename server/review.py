@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,7 +102,7 @@ def ask_claude(prompt: str) -> str:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(SYSTEM)
     try:
-        proc = subprocess.run(["claude", "-p", "--model", MODEL, "--output-format", "json",
+        proc = subprocess.run([shutil.which("claude") or "claude", "-p", "--model", MODEL, "--output-format", "json",
                                "--allowedTools", ",".join(TOOLS), "--append-system-prompt-file", sp],
                               input=prompt, text=True, encoding="utf-8", capture_output=True, timeout=900,
                               cwd=r"C:\projects")
