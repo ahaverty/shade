@@ -31,7 +31,7 @@ shade, and once a week has Claude suggest changes. Nothing changes without an Ap
    `GET /api/chat?pkg=&chat=&after=<id>` and the bearer token in `~/.shade/reader-token` (LAN only).
    Used by Friday's pharmacy tracker to see when a WhatsApp order is ready.
 2. **Sync**: every 30 min (and on open) the app posts changed events and Alan's decisions to the server
-   on the LAN, `http://192.168.0.100:8795/api/sync`, bearer token `~/.shade/app-token`. Away from home
+   on the LAN, `http://192.168.0.150:8795/api/sync`, bearer token `~/.shade/app-token`. Away from home
    without WireGuard it just retries later; events queue on the phone.
 3. **Review**: `server/review.py` (scheduler job `shade-review`, Sundays 10:00, or "Review now" in the
    app) gives `claude -p` two weeks of per-channel stats and asks for up to 5 suggestions:
@@ -50,7 +50,7 @@ suggested and the phone refuses rules for them (`Rules.SAFETY`, `store.SAFETY_PR
 ## Running
 
 - Server: always-on service `shade` (`C:\Python314\pythonw.exe server\server.py`), data in `~/.shade/`
-  (shade.db, server.log, last-review.txt). LAN page: http://192.168.0.100:8795/
+  (shade.db, server.log, last-review.txt). LAN page: http://192.168.0.150:8795/
 - Build: `JAVA_HOME=<JDK 21> ./gradlew assembleRelease -Pkotlin.compiler.execution.strategy=in-process`
   (the Kotlin daemon dies when the PC is short of RAM). Signing key `C:\projects\shade-signing`
   (`keystore.properties`, git-ignored; losing it means uninstall + reinstall). `secrets.properties`

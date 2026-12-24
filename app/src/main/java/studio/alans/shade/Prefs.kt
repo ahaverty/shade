@@ -4,6 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val OLD_SERVER = "http://192.168.0.100:8795"
+private const val NEW_SERVER = "http://192.168.0.150:8795"
+
 class Prefs(c: Context) {
     val p = c.getSharedPreferences("shade", Context.MODE_PRIVATE)
 
@@ -11,9 +14,11 @@ class Prefs(c: Context) {
         // Private builds carry the server settings (secrets.properties); copy them in once.
         if (!p.getBoolean("baked", false)) {
             p.edit().putBoolean("baked", true)
-                .putString("url", BuildConfig.SERVER_URL.ifBlank { "http://192.168.0.100:8795" })
+                .putString("url", BuildConfig.SERVER_URL.ifBlank { NEW_SERVER })
                 .putString("token", BuildConfig.SERVER_TOKEN).apply()
         }
+        // The server moved to another PC in Dec 2026: carry an app that still has the old address over.
+        if (p.getString("url", "")?.trim()?.trimEnd('/') == OLD_SERVER) p.edit().putString("url", NEW_SERVER).apply()
     }
 
     var url: String
